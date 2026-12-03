@@ -83,4 +83,4 @@ services:
 
 networks:
   ebibliotekanet:
-    driver: bridge      
+    driver: bridge    

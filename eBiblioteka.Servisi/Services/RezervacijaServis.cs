@@ -36,7 +36,7 @@ namespace eBiblioteka.Servisi.Services
             var connection = await factory.CreateConnectionAsync();
             _channel = await connection.CreateChannelAsync();
             await _channel.QueueDeclareAsync(queue: "reservationQueue",
-                                 durable: false,
+                                 durable: true,
                                  exclusive: false,
                                  autoDelete: false,
                                  arguments: null);

@@ -65,7 +65,7 @@ namespace eBiblioteka.Subscriber
         public async Task PosaljiEmailAsync()
         {
             await _channel.QueueDeclareAsync(queue: _configuration["RabbitMQ:QueueName"],
-                durable: false,
+                durable: true,
                 exclusive: false,
                 autoDelete: false,
                 arguments: null);
