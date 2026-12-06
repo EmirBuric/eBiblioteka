@@ -23,5 +23,11 @@ namespace eBiblioteka.API.Controllers
         {
             await (_servis as IRecenzijaServis).Prihvati(id);
         }
+
+        [HttpGet("Predikcija/{id}")]
+        public async Task<RecenzijaPredikcijaDTO> PredikcijaOdobrenja(int id)
+        {
+            return await (_servis as IRecenzijaServis).PredikcijaOdobrenja(id);
+        }
     }
 }

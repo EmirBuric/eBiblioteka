@@ -16,6 +16,7 @@ namespace eBiblioteka.Servisi.Interfaces
         public Task Rezervisi(RezervisiTerminRequest req);
         public Task Otkazi(int terminId);
         public Task ProvjeriJeLiProsao();
+        public Task<List<TerminPredikcijaDTO>> PredikcijaPotraznje(int? citaonicaId = null, DateOnly? datum = null);
 
     }
 }

@@ -4,19 +4,24 @@ using eBiblioteka.Modeli.SearchObjects;
 using eBiblioteka.Modeli.UpsertRequest;
 using eBiblioteka.Servisi.Database;
 using eBiblioteka.Servisi.Interfaces;
+using eBiblioteka.Servisi.MLModels;
 using MapsterMapper;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.ML;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
-using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace eBiblioteka.Servisi.Services
 {
     public class TerminServis : BaseCRUDServis<TerminDTO, TerminSearchObject, Termin, TerminUpsertRequest, TerminUpsertRequest>, ITerminServis
     {
+        private static readonly object _mlLock = new object();
+        private static MLContext? _mlContext;
+        private static ITransformer? _rfModel;
+
         private readonly ICitaonicaServis _citaonicaServis;
         public TerminServis(Db180105Context context, IMapper mapper, ICitaonicaServis citaonicaServis) : base(context, mapper)
         {
@@ -138,6 +143,7 @@ namespace eBiblioteka.Servisi.Services
             termin.JeRezervisan=false;
 
             await Context.SaveChangesAsync();
+            InvalidirajModel();
         }
 
         public async Task ProvjeriJeLiProsao()
@@ -169,6 +175,178 @@ namespace eBiblioteka.Servisi.Services
             termin.JeRezervisan=true;
 
             await Context.SaveChangesAsync();
+            InvalidirajModel();
+        }
+
+        public async Task<List<TerminPredikcijaDTO>> PredikcijaPotraznje(int? citaonicaId = null, DateOnly? datum = null)
+        {
+            OsigurajTreniranjeModela();
+
+            var query = Context.Termins.Where(x => !x.JeProsao);
+
+            if (citaonicaId != null)
+            {
+                query = query.Where(x => x.CitaonicaId == citaonicaId);
+            }
+
+            if (datum != null)
+            {
+                query = query.Where(x => x.Datum == datum);
+            }
+
+            var termini = await query
+                .OrderBy(x => x.Datum)
+                .ThenBy(x => x.Start)
+                .ToListAsync();
+
+            var rezultati = new List<TerminPredikcijaDTO>(termini.Count);
+
+            lock (_mlLock)
+            {
+                var predictionEngine = _mlContext!.Model.CreatePredictionEngine<TerminTrainingRow, TerminPredictionOutput>(_rfModel!);
+
+                foreach (var termin in termini)
+                {
+                    var ulaz = KreirajTrainingRow(termin);
+                    var predikcija = predictionEngine.Predict(ulaz);
+
+                    float vjerovatnoca = 1f / (1f + MathF.Exp(-predikcija.Score));
+                    if (float.IsNaN(vjerovatnoca) || float.IsInfinity(vjerovatnoca))
+                    {
+                        vjerovatnoca = predikcija.PredictedLabel ? 0.70f : 0.25f;
+                    }
+
+                    string nivoPotraznje = vjerovatnoca >= 0.65f
+                        ? "Visoka"
+                        : (vjerovatnoca >= 0.35f ? "Srednja" : "Niska");
+
+                    rezultati.Add(new TerminPredikcijaDTO
+                    {
+                        TerminId = termin.TerminId,
+                        CitaonicaId = termin.CitaonicaId,
+                        Datum = termin.Datum,
+                        Start = termin.Start,
+                        Kraj = termin.Kraj,
+                        PredvidjenaZauzetost = predikcija.PredictedLabel,
+                        VjerovatnocaZauzetosti = (float)Math.Round(vjerovatnoca, 4),
+                        NivoPotraznje = nivoPotraznje
+                    });
+                }
+            }
+
+            return rezultati;
+        }
+
+        private void OsigurajTreniranjeModela()
+        {
+            if (_rfModel == null)
+            {
+                lock (_mlLock)
+                {
+                    if (_rfModel == null)
+                    {
+                        TrenirajModel();
+                    }
+                }
+            }
+        }
+
+        private static void InvalidirajModel()
+        {
+            lock (_mlLock)
+            {
+                _rfModel = null;
+            }
+        }
+
+        private void TrenirajModel()
+        {
+            _mlContext ??= new MLContext(seed: 42);
+
+            var trainingData = PripremiTreningPodatke();
+            var dataView = _mlContext.Data.LoadFromEnumerable(trainingData);
+
+            var pipeline = _mlContext.Transforms.Concatenate(
+                    "Features",
+                    nameof(TerminTrainingRow.CitaonicaId),
+                    nameof(TerminTrainingRow.DanUSedmici),
+                    nameof(TerminTrainingRow.SatPocetka),
+                    nameof(TerminTrainingRow.TrajanjeMinuta),
+                    nameof(TerminTrainingRow.JeVikend))
+                .Append(_mlContext.BinaryClassification.Trainers.FastForest(
+                    labelColumnName: nameof(TerminTrainingRow.Label),
+                    featureColumnName: "Features",
+                    numberOfLeaves: 12,
+                    numberOfTrees: 50,
+                    minimumExampleCountPerLeaf: 1));
+
+            _rfModel = pipeline.Fit(dataView);
+        }
+
+        private List<TerminTrainingRow> PripremiTreningPodatke()
+        {
+            var dbTermini = Context.Termins
+                .Where(x => x.CitaonicaId != null)
+                .ToList();
+
+            var rezervisani = dbTermini.Where(x => x.JeRezervisan == true).Select(KreirajTrainingRow).ToList();
+            var slobodni = dbTermini.Where(x => x.JeRezervisan != true).Take(60).Select(KreirajTrainingRow).ToList();
+
+            var podaci = new List<TerminTrainingRow>();
+            podaci.AddRange(rezervisani);
+            podaci.AddRange(slobodni);
+
+            if (rezervisani.Count < 5 || slobodni.Count < 5)
+            {
+                var citaonicaIds = Context.Citaonicas.Select(c => c.CitaonicaId).ToList();
+                if (!citaonicaIds.Any())
+                {
+                    citaonicaIds.Add(1);
+                }
+
+                foreach (var cid in citaonicaIds)
+                {
+                    for (int dan = 0; dan <= 6; dan++)
+                    {
+                        bool jeVikend = dan == (int)DayOfWeek.Saturday || dan == (int)DayOfWeek.Sunday;
+                        for (float sat = 8.0f; sat < 20.0f; sat += 0.5f)
+                        {
+                            bool visokaPotraznja = !jeVikend && sat >= 10.0f && sat <= 16.0f;
+                            bool srednjaVikend = jeVikend && sat >= 11.0f && sat <= 14.0f;
+
+                            podaci.Add(new TerminTrainingRow
+                            {
+                                CitaonicaId = cid,
+                                DanUSedmici = dan,
+                                SatPocetka = sat,
+                                TrajanjeMinuta = 30f,
+                                JeVikend = jeVikend ? 1f : 0f,
+                                Label = visokaPotraznja || srednjaVikend
+                            });
+                        }
+                    }
+                }
+            }
+
+            return podaci;
+        }
+
+        private static TerminTrainingRow KreirajTrainingRow(Termin termin)
+        {
+            int dan = (int)termin.Datum.DayOfWeek;
+            bool jeVikend = termin.Datum.DayOfWeek == DayOfWeek.Saturday || termin.Datum.DayOfWeek == DayOfWeek.Sunday;
+            float satPocetka = termin.Start.Hour + (termin.Start.Minute / 60f);
+            float trajanje = (float)(termin.Kraj - termin.Start).TotalMinutes;
+
+            return new TerminTrainingRow
+            {
+                CitaonicaId = termin.CitaonicaId ?? 1,
+                DanUSedmici = dan,
+                SatPocetka = satPocetka,
+                TrajanjeMinuta = trajanje > 0 ? trajanje : 30f,
+                JeVikend = jeVikend ? 1f : 0f,
+                Label = termin.JeRezervisan == true
+            };
         }
     }
 }

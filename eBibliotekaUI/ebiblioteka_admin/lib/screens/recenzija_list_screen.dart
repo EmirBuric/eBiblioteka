@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/recenzija.dart';
+import '../models/recenzija_predikcija.dart';
 import '../providers/recenzija_provider.dart';
 import '../providers/utils.dart';
 import '../layouts/master_screen.dart';
@@ -14,6 +15,7 @@ class RecenzijaListScreen extends StatefulWidget {
 class _RecenzijaListScreenState extends State<RecenzijaListScreen> {
   final RecenzijaProvider _recenzijaProvider = RecenzijaProvider();
   List<Recenzija> recenzije = [];
+  Map<int, RecenzijaPredikcija> _predikcije = {};
   bool isLoading = true;
   String search = '';
   String searchParam = 'knjiga'; // default parametar
@@ -57,8 +59,18 @@ class _RecenzijaListScreenState extends State<RecenzijaListScreen> {
 
     try {
       var data = await _recenzijaProvider.get(filter: filter);
+      Map<int, RecenzijaPredikcija> novePredikcije = {};
+      await Future.wait(
+        data.result.where((r) => r.recenzijaId != null).map((r) async {
+          try {
+            novePredikcije[r.recenzijaId!] =
+                await _recenzijaProvider.getPredikcija(r.recenzijaId!);
+          } catch (_) {}
+        }),
+      );
       setState(() {
         recenzije = data.result;
+        _predikcije = novePredikcije;
         isLoading = false;
       });
     } catch (e) {
@@ -287,6 +299,22 @@ class _RecenzijaListScreenState extends State<RecenzijaListScreen> {
                                             : Colors.red),
                                   ),
                                 ),
+                                if (recenzija.recenzijaId != null &&
+                                    _predikcije[recenzija.recenzijaId!] != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4.0),
+                                    child: Text(
+                                      'RF preporuka: ${_predikcije[recenzija.recenzijaId!]!.preporucenoOdobrenje ? 'Prihvatiti' : 'Odbiti'} (${(_predikcije[recenzija.recenzijaId!]!.vjerovatnocaOdobrenja * 100).toStringAsFixed(0)}%)',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: _predikcije[recenzija.recenzijaId!]!
+                                                .preporucenoOdobrenje
+                                            ? Colors.teal
+                                            : Colors.deepOrange,
+                                      ),
+                                    ),
+                                  ),
                                 Row(
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceEvenly,
@@ -381,6 +409,19 @@ class _RecenzijaListScreenState extends State<RecenzijaListScreen> {
                                                       style: const TextStyle(
                                                           fontWeight:
                                                               FontWeight.bold)),
+                                                  if (recenzija.recenzijaId !=
+                                                          null &&
+                                                      _predikcije[recenzija
+                                                              .recenzijaId!] !=
+                                                          null) ...[
+                                                    const SizedBox(height: 8),
+                                                    Text(
+                                                      'Random Forest preporuka: ${_predikcije[recenzija.recenzijaId!]!.preporucenoOdobrenje ? 'Prihvatiti' : 'Odbiti'} (${(_predikcije[recenzija.recenzijaId!]!.vjerovatnocaOdobrenja * 100).toStringAsFixed(1)}%)',
+                                                      style: const TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.bold),
+                                                    ),
+                                                  ],
                                                 ],
                                               ),
                                             ),
@@ -398,12 +439,12 @@ class _RecenzijaListScreenState extends State<RecenzijaListScreen> {
                                     IconButton(
                                       icon: Icon(
                                         Icons.check,
-                                        color: recenzija.odobrena == null
+                                        color: recenzija.odobrena != true
                                             ? Colors.green
                                             : Colors.grey,
                                       ),
                                       tooltip: 'Prihvati',
-                                      onPressed: recenzija.odobrena == null
+                                      onPressed: recenzija.odobrena != true
                                           ? () async {
                                               await _recenzijaProvider.prihvati(
                                                   recenzija.recenzijaId!);
@@ -414,12 +455,12 @@ class _RecenzijaListScreenState extends State<RecenzijaListScreen> {
                                     IconButton(
                                       icon: Icon(
                                         Icons.close,
-                                        color: recenzija.odobrena == null
+                                        color: recenzija.odobrena != false
                                             ? Colors.red
                                             : Colors.grey,
                                       ),
                                       tooltip: 'Odbij',
-                                      onPressed: recenzija.odobrena == null
+                                      onPressed: recenzija.odobrena != false
                                           ? () async {
                                               await _recenzijaProvider.odbij(
                                                   recenzija.recenzijaId!);

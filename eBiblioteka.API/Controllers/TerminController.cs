@@ -24,5 +24,11 @@ namespace eBiblioteka.API.Controllers
             await (_servis as ITerminServis).Otkazi(terminId);
         }
 
+        [HttpGet("PredikcijaPotraznje")]
+        public async Task<List<TerminPredikcijaDTO>> PredikcijaPotraznje([FromQuery] int? citaonicaId = null, [FromQuery] DateOnly? datum = null)
+        {
+            return await (_servis as ITerminServis).PredikcijaPotraznje(citaonicaId, datum);
+        }
+
     }
 }

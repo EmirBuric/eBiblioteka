@@ -1,8 +1,8 @@
 ﻿using eBiblioteka.Modeli.DTOs;
 using eBiblioteka.Servisi.Database;
+using eBiblioteka.Servisi.MLModels;
 using MapsterMapper;
 using Microsoft.ML;
-using Microsoft.ML.Data;
 using Microsoft.ML.Trainers;
 using System;
 using System.Collections.Generic;
@@ -30,9 +30,6 @@ namespace eBiblioteka.Servisi.Recommender
 
         public List<KnjigaDTO> PreporuciKnjige(int korisnikId)
         {
-
-            OsigurajTreniranjeModela();
-
             var korisnikRezervacije = _context.Rezervacijas
             .Where(r => r.KorisnikId == korisnikId && r.Odobrena == true)
             .Select(r => r.KnjigaId)
@@ -44,11 +41,18 @@ namespace eBiblioteka.Servisi.Recommender
                 return GetPopularneKnjige();
             }
 
+            OsigurajTreniranjeModela();
+
             var preporuke = new List<(Knjiga knjiga, float score)>();
             var dostupneKnjige = _context.Knjigas.
                 Where(x => x.Dostupna == true &&
-                    x.IsDeleted == false &&
-                    korisnikRezervacije.Contains(x.KnjigaId)).ToList();
+                    x.IsDeleted != true &&
+                    !korisnikRezervacije.Contains(x.KnjigaId)).ToList();
+
+            if (!dostupneKnjige.Any() || _model == null)
+            {
+                return GetPopularneKnjige();
+            }
 
             var predictionEngine = _mlContext.Model.CreatePredictionEngine<KnjigaInteraction, ScorePrediction>(_model);
 
@@ -156,22 +160,6 @@ namespace eBiblioteka.Servisi.Recommender
                 .ToList();
 
             return _mapper.Map<List<KnjigaDTO>>(popularneKnjige);
-        }
-
-        public class KnjigaInteraction
-        {
-            [KeyType(count: 100)]
-            public uint KorisnikId { get; set; }
-
-            [KeyType(count: 100)]
-            public uint KnjigaId { get; set; }
-
-            public float Label { get; set; }
-        }
-
-        public class ScorePrediction
-        {
-            public float Score { get; set; }
         }
     }
 }

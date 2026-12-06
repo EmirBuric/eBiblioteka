@@ -1,5 +1,6 @@
 import 'package:ebiblioteka_mobile/layouts/master_screen.dart';
 import 'package:ebiblioteka_mobile/models/termin.dart';
+import 'package:ebiblioteka_mobile/models/termin_predikcija.dart';
 import 'package:ebiblioteka_mobile/providers/auth_provider.dart';
 import 'package:ebiblioteka_mobile/providers/citaonica_provider.dart';
 import 'package:ebiblioteka_mobile/providers/termin_provider.dart';
@@ -35,6 +36,7 @@ class _TerminListScreenState extends State<TerminListScreen> {
   final CitaonicaProvider _citaonicaProvider = CitaonicaProvider();
   List<Termin> _termini = [];
   Map<int, String> _citaoniceNazivi = {};
+  Map<int, TerminPredikcija> _predikcijePotraznje = {};
   bool _isLoading = true;
   bool _isLoadingMore = false;
   int _page = 1;
@@ -89,8 +91,19 @@ class _TerminListScreenState extends State<TerminListScreen> {
   Future<void> _loadTermini() async {
     try {
       var result = await _terminProvider.get(filter: _getFilters());
+      Map<int, TerminPredikcija> mapaPredikcija = {};
+      if (!_isPrikazKorisnika && widget.citaonicaId != null) {
+        try {
+          var predikcije = await _terminProvider.getPredikcijaPotraznje(
+              citaonicaId: widget.citaonicaId);
+          for (var p in predikcije) {
+            mapaPredikcija[p.terminId] = p;
+          }
+        } catch (_) {}
+      }
       setState(() {
         _termini = result.result;
+        _predikcijePotraznje = mapaPredikcija;
         _isLoading = false;
         _page = 1;
         _hasMoreData = result.result.length >= _pageSize;
@@ -524,13 +537,41 @@ class _TerminListScreenState extends State<TerminListScreen> {
                             color: Colors.grey[600],
                           ),
                         )
-                      : Text(
-                          widget.isPromjenaTermina
-                              ? 'Odaberite ovaj termin'
-                              : 'Rezerviši termin',
-                          style: TextStyle(
-                            color: Colors.grey[600],
-                          ),
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.isPromjenaTermina
+                                  ? 'Odaberite ovaj termin'
+                                  : 'Rezerviši termin',
+                              style: TextStyle(
+                                color: Colors.grey[600],
+                              ),
+                            ),
+                            if (termin.terminId != null &&
+                                _predikcijePotraznje[termin.terminId!] != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4.0),
+                                child: Text(
+                                  'Potražnja (RF): ${_predikcijePotraznje[termin.terminId!]!.nivoPotraznje} (${(_predikcijePotraznje[termin.terminId!]!.vjerovatnocaZauzetosti * 100).toStringAsFixed(0)}%)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: _predikcijePotraznje[
+                                                    termin.terminId!]!
+                                                .nivoPotraznje ==
+                                            'Visoka'
+                                        ? Colors.redAccent
+                                        : (_predikcijePotraznje[
+                                                        termin.terminId!]!
+                                                    .nivoPotraznje ==
+                                                'Srednja'
+                                            ? Colors.orange[800]
+                                            : Colors.green[700]),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                   trailing: (!_isPrikazKorisnika || widget.isPromjenaTermina)
                       ? const Icon(Icons.more_vert)

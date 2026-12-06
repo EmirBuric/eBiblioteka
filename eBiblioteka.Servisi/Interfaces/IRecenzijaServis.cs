@@ -13,5 +13,6 @@ namespace eBiblioteka.Servisi.Interfaces
     {
         public Task Odbij(int id);
         public Task Prihvati(int id);
+        public Task<RecenzijaPredikcijaDTO> PredikcijaOdobrenja(int id);
     }
 }
