@@ -290,7 +290,11 @@ namespace eBiblioteka.Servisi.Services
                 .ToList();
 
             var rezervisani = dbTermini.Where(x => x.JeRezervisan == true).Select(KreirajTrainingRow).ToList();
-            var slobodni = dbTermini.Where(x => x.JeRezervisan != true).Take(60).Select(KreirajTrainingRow).ToList();
+            var slobodni = dbTermini.Where(x => x.JeProsao && x.JeRezervisan != true).Select(KreirajTrainingRow).ToList();
+            if (!slobodni.Any())
+            {
+                slobodni = dbTermini.Where(x => x.JeRezervisan != true).Take(60).Select(KreirajTrainingRow).ToList();
+            }
 
             var podaci = new List<TerminTrainingRow>();
             podaci.AddRange(rezervisani);
